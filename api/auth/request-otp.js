@@ -89,7 +89,7 @@ module.exports = handler(['POST'], async (req, res) => {
   if (!sent.ok) {
     // Do not leave a usable code behind if the user never received it.
     try { await db.Otp.consumeAllFor(email, purpose); } catch {}
-    return fail(res, sent.status || 502, sent.error, { code: 'email_failed' });
+    return fail(res, sent.status || 502, sent.error, { code: 'email_failed', emailCode: sent.code || null });
   }
 
   send(res, 200, { sent: true, isNew, expiresInMinutes: issued.minutes });

@@ -15,6 +15,13 @@ function start(opts) {
         res.writeHead(401, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ message: 'API key is invalid' }));
       }
+      // A scripted reply, so each of Resend's real failures can be tested.
+      if (o.nextReply) {
+        const r = o.nextReply;
+        o.nextReply = null;
+        res.writeHead(r.status, { 'Content-Type': 'application/json' });
+        return res.end(typeof r.body === 'string' ? r.body : JSON.stringify(r.body));
+      }
       if (o.failNext) {
         o.failNext = false;
         res.writeHead(422, { 'Content-Type': 'application/json' });

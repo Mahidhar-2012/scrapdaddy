@@ -77,14 +77,31 @@ async function send({ to, subject, html, text }) {
   if (!res.ok) {
     // The recipient address is logged; the code never is.
     console.error('[email] resend', res.status, body.slice(0, 300));
-    if (res.status === 401 || res.status === 403) {
-      return { ok: false, status: 502, error: 'The email service rejected our key.' };
+    /* 401 and 403 are NOT the same thing and must not share a message.
+       Resend answers 403 when the key is fine but the shared sender
+       onboarding@resend.dev is used for anybody other than the account's own
+       address — a configuration step, not a bad key. Treating the two alike
+       sends an operator hunting a key that was never wrong. */
+    if (/only send testing emails|your own email address/i.test(body)) {
+      return {
+        ok: false, status: 502, code: 'sender_unverified',
+        error: 'The email service will only deliver to the account owner until a sending domain is verified.',
+      };
     }
-    if (res.status === 422 && /from|domain/i.test(body)) {
-      return { ok: false, status: 502, error: 'The sending address is not verified with the email service.' };
+    if (res.status === 401) {
+      return { ok: false, status: 502, code: 'bad_key', error: 'The email service rejected our key.' };
     }
-    if (res.status === 429) return { ok: false, status: 429, error: 'The email service is rate limiting us. Try again shortly.' };
-    return { ok: false, status: 502, error: 'The email could not be sent.' };
+    if (res.status === 403) {
+      return { ok: false, status: 502, code: 'forbidden', error: 'The email service refused the request.' };
+    }
+    if (/domain is not verified|not verified/i.test(body) || (res.status === 422 && /from|domain/i.test(body))) {
+      return {
+        ok: false, status: 502, code: 'sender_unverified',
+        error: 'The sending address is not verified with the email service.',
+      };
+    }
+    if (res.status === 429) return { ok: false, status: 429, code: 'rate_limited', error: 'The email service is rate limiting us. Try again shortly.' };
+    return { ok: false, status: 502, code: 'send_failed', error: 'The email could not be sent.' };
   }
   let id = null;
   try { id = JSON.parse(body).id; } catch {}
