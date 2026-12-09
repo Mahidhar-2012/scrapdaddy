@@ -105,7 +105,7 @@ module.exports = handler(['GET'], async (req, res) => {
   const dbc = db.creds(), mailc = mail.creds(), authc = S.secret();
   providers.accounts = {
     configured: dbc.ok && mailc.ok && authc.ok,
-    database: { configured: dbc.ok, provider: 'supabase', reason: dbc.reason },
+    database: { configured: dbc.ok, provider: 'firestore', projectId: dbc.ok ? dbc.projectId : null, reason: dbc.reason },
     email: { configured: mailc.ok, provider: 'resend', from: mailc.ok ? mailc.from : null, reason: mailc.reason },
     secret: { configured: authc.ok, reason: authc.reason },
     mode: (dbc.ok && mailc.ok && authc.ok) ? 'server' : 'browser-only',
@@ -136,8 +136,9 @@ module.exports = handler(['GET'], async (req, res) => {
         : config.vision.provider() === 'openai' ? 'OPENAI_API_KEY' : 'GROQ_API_KEY',
       OPENAI_API_KEY: process.env.OPENAI_API_KEY ? 'set' : '(not set)',
       GROQ_API_KEY: process.env.GROQ_API_KEY ? 'set' : '(not set)',
-      SUPABASE_URL: process.env.SUPABASE_URL ? 'set' : '(not set)',
-      SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY ? 'set' : '(not set)',
+      FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID
+        ? JSON.stringify(process.env.FIREBASE_PROJECT_ID) : '(not set)',
+      FIREBASE_SERVICE_ACCOUNT: process.env.FIREBASE_SERVICE_ACCOUNT ? 'set' : '(not set)',
       RESEND_API_KEY: process.env.RESEND_API_KEY ? 'set' : '(not set)',
       EMAIL_FROM: process.env.EMAIL_FROM ? JSON.stringify(process.env.EMAIL_FROM) : '(not set)',
       AUTH_SECRET: process.env.AUTH_SECRET ? 'set' : '(not set)',

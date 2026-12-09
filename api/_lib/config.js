@@ -71,8 +71,11 @@ const config = {
   accounts: {
     /* Real accounts need all three: somewhere to store them, something to send
        codes with, and a secret to hash codes and session tokens. */
-    dbUrl: () => (process.env.SUPABASE_URL || '').trim(),
-    dbKey: () => readSecret('SUPABASE_SERVICE_ROLE_KEY'),
+    /* Storage is Cloud Firestore, reached over its REST API with a service
+       account. api/_lib/db.js parses the key; these are here so a caller can
+       ask what is configured without pulling the adapter in. */
+    dbProject: () => (process.env.FIREBASE_PROJECT_ID || '').trim(),
+    dbKey: () => readSecret('FIREBASE_SERVICE_ACCOUNT'),
     emailKey: () => readSecret('RESEND_API_KEY'),
     emailFrom: () => (process.env.EMAIL_FROM || '').trim(),
     authSecret: () => readSecret('AUTH_SECRET'),

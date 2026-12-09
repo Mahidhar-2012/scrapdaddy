@@ -69,6 +69,18 @@ the repo root is enough. The Node version comes from Project Settings.
 provider returns a clean error instead of the function being killed. If you
 raise one, raise the other.
 
+## Tests
+
+```bash
+node test/run.js
+```
+
+Runs the storage layer and the whole email sign-in flow against local
+stand-ins for Google, Firestore and Resend. No keys, no project, no network —
+and no live code is ever read from the code under test: the test pulls the six
+digits out of the message the mail sink captured, so a flow that stopped
+delivering would fail.
+
 ## Local development
 
 ```bash
@@ -139,19 +151,38 @@ follow you between devices, and the access checks are not a security boundary.
 
 Setting it up needs three free services and about fifteen minutes.
 
-### 1. Database — Supabase
+### 1. Database — Cloud Firestore
 
-1. Create a project at [supabase.com](https://supabase.com). Keep the database
-   password somewhere safe; you will not need it here.
-2. Open **SQL Editor -> New query**, paste the whole of
-   [`db/schema.sql`](db/schema.sql), and press **Run**.
-3. **Project Settings -> API** gives you two values:
-   - the **Project URL** -> `SUPABASE_URL`
-   - the **`service_role`** key -> `SUPABASE_SERVICE_ROLE_KEY`
+Full walkthrough, including what is stored and why: [`db/README.md`](db/README.md).
 
-> The service role key bypasses row level security by design. It is read only
-> on the server. Never put it in client code, and never in a variable your host
-> exposes to the browser. The `anon` key is not used by this project at all.
+1. Create a project at [console.firebase.google.com](https://console.firebase.google.com).
+2. **Build -> Firestore Database -> Create database**. Choose **Native mode**
+   and a region near your users (`asia-south1`, Mumbai, for India — it cannot
+   be changed later). Start in **production mode**; its rules deny all browser
+   access, which is right, because only the server touches Firestore.
+3. There is no schema to run. Collections appear on first write.
+4. **Project settings -> Service accounts -> Generate new private key**. A JSON
+   file downloads; it is the only copy.
+5. Base64 it, so it survives a dashboard paste box:
+
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\Downloads\your-key.json"))
+   ```
+
+   That output -> `FIREBASE_SERVICE_ACCOUNT`. The project id ->
+   `FIREBASE_PROJECT_ID`. Then delete the downloaded file.
+
+> A service account bypasses security rules by design. It is read only on the
+> server. Never put it in client code, and never in a variable your host
+> exposes to the browser. Firebase's `apiKey`/web config is not used by this
+> project at all — there is no Firebase SDK in the front end.
+
+**Why not Supabase.** The free tier costs nothing, but a free Supabase project
+**pauses after about a week with no traffic**, and a paused project means
+nobody can sign in until somebody opens the dashboard and resumes it. Firestore's
+free allowance does not pause. Firestore does bill per document read, which is
+why the data here is shaped so each lookup is a single read — see
+[`db/README.md`](db/README.md).
 
 ### 2. Email — Resend
 
@@ -172,6 +203,10 @@ session at once.
 
 ### 4. Add all five to your host and redeploy
 
+`FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT`, `RESEND_API_KEY`,
+`EMAIL_FROM`, `AUTH_SECRET`.
+
+
 Then check:
 
 ```
@@ -184,8 +219,9 @@ than a mysterious failure.
 
 ### Making the first administrator
 
-Self-service sign-up can never create one. Uncomment the last statement in
-`db/schema.sql`, put your email in it, and run it. Then sign in with a code.
+Self-service sign-up can never create one. Sign in normally with your email,
+then in the Firebase console open **Firestore Database -> `app_users` -> the
+document with your address** and change `role` to `admin`. Sign out and back in.
 
 ### How it works
 
@@ -215,18 +251,23 @@ Payments are **wired but not finishable** as things stand:
   each browser, which a webhook cannot reach, so a verified payment is logged
   and acknowledged without activating anything.
 
-To finish it you need a database (Postgres, Supabase, Vercel KV, D1 …), then:
+Firestore is now that somewhere, but the wiring is not written. To finish it:
 
-1. Set `SUBSCRIPTION_STORE_URL` and implement `persistSubscription()`.
-2. Make it idempotent on the Razorpay event id — webhooks are retried.
-3. Change `Subscriptions.forVendor()` in `js/subscriptions.js` to read from
-   that store instead of `localStorage`.
+1. Add a `subscriptions` collection to `api/_lib/db.js`, keyed by vendor id,
+   and implement `persistSubscription()` in `api/billing/webhook.js`.
+2. Make it idempotent on the Razorpay event id — webhooks are retried, and a
+   retry must not extend a plan twice. Keeping the event id in the document and
+   writing with a `currentDocument` precondition is the cheap way to do it.
+3. Change `Subscriptions.forVendor()` in `js/subscriptions.js` to read it
+   through the API instead of `localStorage`.
 
 Until then the app keeps paid plans in `pending_payment`, grants no paid
 entitlements, and says so on the billing page.
 
-The same database is what accounts need to stop being per-browser. See the
-provider interface at the top of `js/auth.js`.
+Accounts already use Firestore. The client side of that — `js/auth.js` — still
+runs on `LocalAuthProvider`, so sign-in happens per browser even though the
+backend is live; `RemoteAuthProvider` in the same file is where that gets
+connected.
 
 ---
 

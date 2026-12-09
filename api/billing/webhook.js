@@ -4,15 +4,18 @@
 
    INCOMPLETE BY DESIGN — READ THIS BEFORE GOING LIVE
    --------------------------------------------------
-   Verification is implemented and correct. Persistence is not, because this
-   deployment has no database: subscription state currently lives in each
-   browser, which a webhook cannot reach. So a verified payment is logged and
-   acknowledged, but no plan is activated anywhere.
+   Verification is implemented and correct. Persistence is not. Subscription
+   state still lives in each browser, which a webhook cannot reach, so a
+   verified payment is logged and acknowledged but activates no plan anywhere.
 
-   To finish it you need a datastore (Postgres, Supabase, Vercel KV, D1, …):
-     1. Set SUBSCRIPTION_STORE_URL and implement persistSubscription() below.
-     2. Record the event id and reject duplicates — Razorpay retries.
-     3. Have the app read subscription state from that store instead of
+   There is now a database to put it in — Cloud Firestore, via
+   api/_lib/db.js — so what is left is wiring, not infrastructure:
+     1. Add a `subscriptions` collection to api/_lib/db.js, keyed by vendor id,
+        and implement persistSubscription() below.
+     2. Record the Razorpay event id in the document and reject a repeat.
+        Razorpay retries, and a retry must not extend a plan twice; Firestore's
+        `currentDocument` precondition makes that a single conditional write.
+     3. Have the app read subscription state through the API instead of
         localStorage (Subscriptions.forVendor in js/subscriptions.js).
    Until then the app keeps paid plans in `pending_payment` and never claims a
    payment succeeded. */
