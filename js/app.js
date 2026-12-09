@@ -4,7 +4,20 @@
 'use strict';
 
 /* ---------- authentication screens ---------- */
-const AuthForm = { email: '', password: '', name: '', role: 'household', confirm: '', busy: false, error: null, field: null, show: false };
+const AuthForm = {
+  email: '', password: '', name: '', role: 'household', confirm: '',
+  busy: false, error: null, field: null, show: false,
+  /* email-code flow (server mode) */
+  step: 'email',        // 'email' -> 'code'
+  code: '',
+  isNew: false,         // whether that address had no account
+  sentAt: 0,            // for the resend cooldown
+  expiresInMinutes: 10,
+  notice: null,         // a non-error message, e.g. "code sent"
+};
+const RESEND_COOLDOWN_MS = 45000;
+const resendWaitSeconds = () =>
+  Math.max(0, Math.ceil((AuthForm.sentAt + RESEND_COOLDOWN_MS - Date.now()) / 1000));
 
 function authShell(inner) {
   const tonnes = DB.lots.reduce((s, l) => s + l.kg, 0) / 1000;
@@ -38,12 +51,17 @@ const submitBtn = label => `<button class="btn btn-lg btn-block" type="submit" $
 function viewSignIn() {
   const expired = Auth.expiredReason;
   Auth.expiredReason = null;
+  const expiredNote = expired ? `<div style="margin-bottom:16px">${notice(expired === 'idle'
+    ? 'You were signed out after 30 minutes of inactivity.'
+    : 'Your session reached its time limit. Please sign in again.', 'amber', 'clock')}</div>` : '';
+
+  if (Auth.isServer()) return authShell(viewCodeSignIn(expiredNote));
+
   return authShell(`
     <h1>Sign in</h1>
     <p class="sub">Access your ScrapHub portal.</p>
-    ${expired ? `<div style="margin-bottom:16px">${notice(expired === 'idle'
-      ? 'You were signed out after 30 minutes of inactivity.'
-      : 'Your session reached its time limit. Please sign in again.', 'amber', '⏱')}</div>` : ''}
+    ${expiredNote}
+    ${localModeNotice()}
     ${authError()}
     <form data-form="signin" novalidate>
       ${field({ label: 'Email', name: 'email', type: 'email', value: AuthForm.email, placeholder: 'you@example.com',
@@ -62,18 +80,91 @@ function viewSignIn() {
       ${submitBtn('Sign in')}
     </form>
     <p class="auth-alt">New to ScrapHub? <a href="#/signup">Create an account</a></p>
-    <div class="auth-foot">
+    ${Auth.demoAccounts().length ? `<div class="auth-foot">
       <div class="t-xs muted strong">DEMO ACCOUNTS — sample data, safe to use</div>
       <div class="demo-accounts">
         ${Auth.demoAccounts().map(d => `<button class="demo-acc" type="button" data-act="useDemo" data-email="${esc(d.email)}">
-            <span class="avatar" style="width:28px;height:28px;font-size:11px">${esc(ROLE_META[d.role].icon)}</span>
+            <span class="avatar" style="width:28px;height:28px;font-size:11px">${roleIcon(d.role)}</span>
             <span><span class="nm">${esc(d.name)}</span><br><span class="em">${esc(d.email)}</span></span>
-            <span class="go">Use →</span></button>`).join('')}
+            <span class="go">Use &rarr;</span></button>`).join('')}
       </div>
-    </div>`);
+    </div>` : ''}`);
+}
+
+/* Says plainly that accounts are not real here, so nobody mistakes a browser
+   account for one that follows them to another device. */
+function localModeNotice() {
+  if (Auth.isServer()) return '';
+  const why = Auth.localReason === 'unreachable'
+    ? 'The server could not be reached, so accounts are being kept in this browser only.'
+    : Auth.localReason === 'not-configured'
+      ? 'This deployment has no account server configured, so accounts are kept in this browser only.'
+      : 'Accounts are kept in this browser only.';
+  return `<div style="margin-bottom:16px">${notice(
+    `<strong>Demo mode.</strong> ${why} They will not follow you to another device or browser.`,
+    'amber', 'info')}</div>`;
+}
+
+/* ---------- sign in with a code emailed to you (server mode) ---------- */
+function viewCodeSignIn(expiredNote) {
+  if (AuthForm.step === 'code') return viewEnterCode();
+  const wantsNew = (location.hash || '').split('?')[0] === '#/signup';
+  return `
+    <h1>${wantsNew ? 'Create your account' : 'Sign in'}</h1>
+    <p class="sub">We email you a six-digit code. No password to remember.</p>
+    ${expiredNote || ''}
+    ${authError()}
+    ${AuthForm.notice ? `<div style="margin-bottom:16px">${notice(esc(AuthForm.notice), 'brand', 'check')}</div>` : ''}
+    <form data-form="code-request" novalidate>
+      ${field({ label: 'Email', name: 'email', type: 'email', value: AuthForm.email, placeholder: 'you@example.com',
+        autocomplete: 'email', error: AuthForm.field === 'email' ? ' ' : null, attrs: ' data-autofocus inputmode="email"' })}
+      ${wantsNew ? `
+      ${field({ label: 'Full name', name: 'name', value: AuthForm.name, placeholder: 'Your name', autocomplete: 'name' })}
+      <div class="field"><span class="lbl">I am a&hellip;</span>
+        <div class="seg block" role="group" aria-label="Account type">
+          ${SIGNUP_ROLES.map(r => `<button type="button" data-act="pickRole" data-v="${r}" aria-pressed="${AuthForm.role === r}">
+            ${roleIcon(r)} ${esc(ROLE_META[r].label)}</button>`).join('')}
+        </div>
+        <span class="hint">${esc(ROLE_META[AuthForm.role].blurb)}</span>
+      </div>` : ''}
+      ${submitBtn(wantsNew ? 'Send me a code' : 'Email me a code')}
+    </form>
+    <p class="auth-alt">${wantsNew
+      ? 'Already have an account? <a href="#/login">Sign in</a>'
+      : 'New to ScrapHub? <a href="#/signup">Create an account</a>'}</p>
+    <p class="t-xs muted" style="margin-top:18px">
+      Signing in for the first time creates your account. We never ask for a password.</p>`;
+}
+
+function viewEnterCode() {
+  const wait = resendWaitSeconds();
+  return `
+    <h1>Enter your code</h1>
+    <p class="sub">We sent a six-digit code to <strong>${esc(AuthForm.email)}</strong>.
+      It expires in ${AuthForm.expiresInMinutes} minutes and works once.</p>
+    ${AuthForm.isNew ? `<div style="margin-bottom:16px">${notice(
+      'This address is new, so entering the code creates your account.', 'brand', 'sparkle')}</div>` : ''}
+    ${authError()}
+    ${AuthForm.notice ? `<div style="margin-bottom:16px">${notice(esc(AuthForm.notice), 'brand', 'check')}</div>` : ''}
+    <form data-form="code-verify" novalidate>
+      <label class="field" for="f_code"><span class="lbl">Six-digit code</span>
+        <input class="input code-input" id="f_code" name="code" data-input="code" data-autofocus
+          type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6"
+          pattern="[0-9]*" value="${esc(AuthForm.code)}" placeholder="000000"
+          aria-describedby="codeHint">
+        <span class="hint" id="codeHint">Check your spam folder if it has not arrived.</span>
+      </label>
+      ${submitBtn('Sign in')}
+    </form>
+    <div class="row-between" style="margin-top:18px;gap:12px;flex-wrap:wrap">
+      <button class="btn btn-ghost btn-sm" type="button" data-act="codeBack">${ico('arrowLeft')} Use another email</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-act="codeResend" ${wait ? 'disabled' : ''}>
+        ${wait ? `Resend in ${wait}s` : 'Resend code'}</button>
+    </div>`;
 }
 
 function viewSignUp() {
+  if (Auth.isServer()) return authShell(viewCodeSignIn(''));
   const score = passwordScore(AuthForm.password);
   const colors = ['#C62828', '#C62828', '#B45309', '#16A34A', '#15803D'];
   return authShell(`
@@ -106,6 +197,18 @@ function viewSignUp() {
 }
 
 function viewForgot() {
+  /* There is no password to forget on the server: every sign-in is a fresh
+     emailed code, which is the reset. Say so rather than showing a form that
+     cannot do anything. */
+  if (Auth.isServer()) return authShell(`
+    <h1>Nothing to reset</h1>
+    <p class="sub">ScrapHub has no passwords.</p>
+    ${notice(`Every sign-in uses a new six-digit code emailed to you, so there is
+      nothing to forget and nothing to reset. If you have lost access to your
+      email address, contact support.`, 'brand', 'info')}
+    <div class="mt-4"></div>
+    <a class="btn btn-lg btn-block" href="#/login">Email me a code</a>`);
+
   return authShell(`
     <h1>Reset password</h1>
     <p class="sub">Set a new password for your account.</p>
@@ -264,12 +367,35 @@ A.useDemo = d => {
   AuthForm.email = acc.email; AuthForm.password = acc.password; AuthForm.error = null;
   submitSignIn();
 };
+A.codeBack = () => {
+  AuthForm.step = 'email'; AuthForm.code = ''; AuthForm.error = null; AuthForm.notice = null;
+  stopResendTicker();
+  Router.render();
+};
+A.codeResend = async () => {
+  if (AuthForm.busy || resendWaitSeconds()) return;
+  AuthForm.busy = true; AuthForm.error = null; AuthForm.notice = null; Router.render();
+  try {
+    const out = await Auth.requestCode(AuthForm.email, {});
+    AuthForm.busy = false;
+    AuthForm.sentAt = Date.now();
+    AuthForm.expiresInMinutes = out.expiresInMinutes || 10;
+    AuthForm.code = '';
+    AuthForm.notice = 'A new code is on its way. The previous one no longer works.';
+    Router.render();
+    startResendTicker();
+  } catch (e) {
+    AuthForm.busy = false; AuthForm.error = authMessage(e); Router.render();
+  }
+};
 A.signOut = () => {
+  // On the server this deletes the session row, so a copied cookie dies too.
+  // The promise is deliberately not awaited: the UI signs out at once either way.
   Auth.signOut();
   View.filters = {}; View.form = null;
   View.scanReport = null; View.scanError = null; View.healthSnapshot = null;
   Chat.open = false; Chat.messages = []; Chat.stopListening(); Chat.shutUp();
-  AuthForm.email = ''; AuthForm.password = ''; AuthForm.error = null;
+  resetAuthForm();
   Router.go('#/login');
   toast('Signed out');
 };
@@ -301,6 +427,104 @@ function currentFilters() {
 }
 
 /* ---------- authentication submits ---------- */
+
+/** Step one: ask the server to email a code. */
+async function submitCodeRequest() {
+  if (AuthForm.busy) return;
+  const wantsNew = (location.hash || '').split('?')[0] === '#/signup';
+  if (!isEmail(String(AuthForm.email).trim())) {
+    AuthForm.error = 'Enter a valid email address.'; AuthForm.field = 'email';
+    return Router.render();
+  }
+  AuthForm.busy = true; AuthForm.error = null; AuthForm.field = null; AuthForm.notice = null;
+  Router.render();
+  try {
+    const out = await Auth.requestCode(AuthForm.email, wantsNew
+      ? { name: AuthForm.name, role: AuthForm.role }
+      : {});
+    AuthForm.busy = false;
+    AuthForm.step = 'code';
+    AuthForm.code = '';
+    AuthForm.isNew = !!out.isNew;
+    AuthForm.expiresInMinutes = out.expiresInMinutes || 10;
+    AuthForm.sentAt = Date.now();
+    Router.render();
+    startResendTicker();
+  } catch (e) {
+    AuthForm.busy = false;
+    AuthForm.error = authMessage(e);
+    AuthForm.field = e.field || null;
+    Router.render();
+  }
+}
+
+/** Step two: exchange the code for a session. */
+async function submitCodeVerify() {
+  if (AuthForm.busy) return;
+  AuthForm.busy = true; AuthForm.error = null; AuthForm.notice = null; Router.render();
+  try {
+    const user = await Auth.verifyCode(AuthForm.email, AuthForm.code);
+    AuthForm.busy = false;
+    resetAuthForm();
+    const next = Router.parse().params.get('next');
+    const target = next ? decodeURIComponent(next) : Auth.homeFor(user.role);
+    const route = ROUTES.find(r => r.path === target);
+    Router.go(route && !route.guest && Auth.can(route.roles) ? target : Auth.homeFor(user.role));
+    toast(`Welcome${user.name ? ', ' + user.name.split(' ')[0] : ''}`);
+  } catch (e) {
+    AuthForm.busy = false;
+    AuthForm.code = '';
+    AuthForm.error = authMessage(e);
+    AuthForm.field = e.field || null;
+    /* A dead code cannot be retyped, so do not leave somebody staring at a box
+       that can never work. The server says "Ask for a new one/code" on every
+       such answer — expired, already used, and the last wrong attempt — which
+       is the one phrase all of them share. */
+    if (/ask for a new/i.test(e.message || '')) {
+      AuthForm.step = 'email';
+      AuthForm.code = '';
+      AuthForm.notice = null;
+      AuthForm.sentAt = 0;          // let them ask again immediately
+      stopResendTicker();
+    }
+    Router.render();
+  }
+}
+
+/** Turns an operator-level failure into something a household can act on. */
+function authMessage(e) {
+  if (e && e.emailCode === 'sender_unverified') {
+    return Auth.role() === 'admin'
+      ? e.message
+      : 'We could not email your code just now. Please try again shortly, or contact support.';
+  }
+  return (e && e.message) || 'Something went wrong. Please try again.';
+}
+
+function resetAuthForm() {
+  AuthForm.email = ''; AuthForm.password = ''; AuthForm.code = ''; AuthForm.name = '';
+  AuthForm.step = 'email'; AuthForm.error = null; AuthForm.field = null;
+  AuthForm.notice = null; AuthForm.isNew = false; AuthForm.sentAt = 0;
+  stopResendTicker();
+}
+
+/* The resend button counts down, so it has to repaint once a second while the
+   code screen is open — and stop as soon as it is not. */
+let resendTimer = null;
+function startResendTicker() {
+  stopResendTicker();
+  resendTimer = setInterval(() => {
+    if (AuthForm.step !== 'code' || !Auth.isServer()) return stopResendTicker();
+    const btn = document.querySelector('[data-act="codeResend"]');
+    if (!btn) return stopResendTicker();
+    const wait = resendWaitSeconds();
+    btn.disabled = !!wait;
+    btn.textContent = wait ? `Resend in ${wait}s` : 'Resend code';
+    if (!wait) stopResendTicker();
+  }, 1000);
+}
+function stopResendTicker() { if (resendTimer) { clearInterval(resendTimer); resendTimer = null; } }
+
 async function submitSignIn() {
   if (AuthForm.busy) return;
   AuthForm.busy = true; AuthForm.error = null; Router.render();
@@ -347,12 +571,27 @@ async function submitReset() {
 }
 
 /* ---------- global event wiring ---------- */
+/* The code box: digits only, and six of them submits without a button press,
+   which is what a one-time code pasted from an email should do. */
+document.addEventListener('input', e => {
+  const el = e.target.closest('[data-input="code"]');
+  if (!el) return;
+  const digits = el.value.replace(/\D/g, '').slice(0, 6);
+  if (el.value !== digits) el.value = digits;
+  AuthForm.code = digits;
+  // Deferred one tick so the generic [data-input] handler below has finished
+  // with this event before the screen repaints under it.
+  if (digits.length === 6 && !AuthForm.busy) setTimeout(submitCodeVerify, 0);
+});
+
 document.addEventListener('submit', e => {
   const form = e.target.closest('[data-form]');
   if (!form) return;
   e.preventDefault();
   const kind = form.dataset.form;
-  if (kind === 'signin') submitSignIn();
+  if (kind === 'code-request') submitCodeRequest();
+  else if (kind === 'code-verify') submitCodeVerify();
+  else if (kind === 'signin') submitSignIn();
   else if (kind === 'signup') submitSignUp();
   else if (kind === 'reset') submitReset();
   else if (kind === 'chat') {
@@ -452,11 +691,15 @@ document.addEventListener('keydown', e => {
 
 /* Re-check the session periodically and when the tab regains focus, so an
    expired session cannot sit on a protected screen. */
-function watchSession() {
+async function watchSession() {
   if (!Auth.ready) return;
   const path = (location.hash || '').split('?')[0];
   const route = ROUTES.find(r => r.path === path);
   if (route && route.guest) return;
+  // On the server only the server can say the session is over, so ask it.
+  // A network failure leaves the session alone rather than ejecting someone
+  // mid-task because their wifi dipped.
+  if (Auth.isServer()) await Auth.revalidate();
   if (!Auth.check() && !$('#sidebar').hidden) {
     Modal.close();
     Router.go('#/login');

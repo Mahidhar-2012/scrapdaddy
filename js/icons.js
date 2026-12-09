@@ -51,6 +51,7 @@ const ICON_PATHS = {
   plus:       '<path d="M12 5v14M5 12h14"/>',
   close:      '<path d="M6 6l12 12M18 6L6 18"/>',
   check:      '<path d="M4.5 12.5 9.5 17.5 19.5 7"/>',
+  arrowLeft:  '<path d="M19 12H5"/><path d="m11 18-6-6 6-6"/>',
   arrowRight: '<path d="M4 12h15"/><path d="M13 6l6 6-6 6"/>',
   chevronDown:'<path d="M6 9.5l6 6 6-6"/>',
   send:       '<path d="M21 3 10.5 13.5M21 3l-6.8 18-3.7-7.5L3 10z"/>',

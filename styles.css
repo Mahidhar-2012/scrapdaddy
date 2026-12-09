@@ -473,3 +473,17 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .brand-word b{color:var(--brand-700);font-weight:800}
 .auth-art .brand-word{color:#fff}
 .auth-art .brand-word b{color:var(--mint)}
+
+/* ---------- one-time code box ----------
+   Wide tracking and a monospace face so six digits are easy to read back
+   against the email, and large enough to be a comfortable touch target. */
+.code-input {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: .38em;
+  text-align: center;
+  padding: 14px 10px;
+  text-indent: .38em;   /* offsets the trailing letter-space so it looks centred */
+}
+.code-input::placeholder { letter-spacing: .38em; opacity: .32; font-weight: 500; }

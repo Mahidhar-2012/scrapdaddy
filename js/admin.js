@@ -109,6 +109,24 @@ function viewAdminVendors() {
 
 function viewAdminAccounts() {
   const me = Auth.user();
+  /* Server accounts live in Firestore and this screen has no endpoint to read
+     them through yet. Rather than show an empty table that looks like "no
+     users", say what is actually missing and where the accounts are. */
+  if (Auth.isServer()) return `${notice(
+    `<strong>Accounts are on the server.</strong> This deployment keeps accounts in Firestore, and there is
+     no administrator endpoint to list or change them yet &mdash; so this screen cannot show them.
+     Until that is built, roles and suspensions are changed in the Firebase console, under
+     <strong>Firestore Database &rarr; app_users</strong>: a document&rsquo;s <code>role</code> field takes
+     household, vendor, factory, transporter or admin, and <code>status</code> takes active or suspended.
+     The change applies the next time that person signs in.`, 'amber', 'alert')}
+    <section class="card card-p mt-4">
+      <h3>You</h3>
+      <div class="kv"><span class="k">Name</span><span class="v">${esc(me.name)}</span></div>
+      <div class="kv"><span class="k">Email</span><span class="v">${esc(me.email)}</span></div>
+      <div class="kv"><span class="k">Role</span><span class="v">${badge(ROLE_META[me.role].label, 'brand')}</span></div>
+      <div class="kv"><span class="k">Account id</span><span class="v t-sm muted">${esc(me.id)}</span></div>
+    </section>`;
+
   const users = Auth.provider.listUsers().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   return `${notice(`Role changes take effect the next time that person loads a page. An administrator cannot change
       their own role or suspend their own account, and self-service sign-up never offers the administrator role.`, 'info', 'info')}

@@ -79,6 +79,7 @@ const Api = {
         vision: { configured: false, provider: 'openai', reason },
         chat: { configured: false, provider: 'groq', reason },
         payments: { configured: false, provider: 'razorpay', reason },
+        accounts: { configured: false, mode: 'browser-only', reason },
       },
     });
     this._health = res.ok && res.data && res.data.providers ? Object.assign({ ok: true }, res.data) : unavailable(res.error || 'Backend not reachable.');

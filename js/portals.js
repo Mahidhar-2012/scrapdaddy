@@ -991,6 +991,18 @@ function viewAccount() {
         <div class="kv"><span class="k">Status</span><span class="v">${badge(v.status === 'approved' ? 'Approved' : 'Pending approval', v.status === 'approved' ? 'brand' : 'amber')}</span></div>` : ''}
     </section>
     <section class="card card-p">
+      ${Auth.isServer() ? `
+      <h3>Sign-in</h3>
+      <p class="t-sm muted" style="margin:4px 0 14px">Your account has no password. Each sign-in uses a
+        six-digit code emailed to <strong>${esc(u.email)}</strong>, so there is nothing to change here.</p>
+      <div class="divider"></div>
+      <h4>Sessions</h4>
+      <div class="kv"><span class="k">Signed in on this device</span><span class="v">${timeAgo(s.iat)}</span></div>
+      <div class="kv"><span class="k">Where sessions live</span><span class="v">On the server</span></div>
+      <p class="t-sm muted mt-3">Signing out everywhere ends every session on every device, including
+        this one. Use it if you think somebody else has access.</p>
+      <button class="btn btn-2 mt-2" data-act="signOutEverywhere">Sign out everywhere</button>
+      ` : `
       <h3>Password</h3>
       <p class="t-sm muted" style="margin:4px 0 14px">Choose at least 8 characters with a letter and a number.</p>
       ${field({ label: 'Current password', name: 'cp_cur', type: 'password', value: '', autocomplete: 'current-password' })}
@@ -1000,6 +1012,7 @@ function viewAccount() {
       <h4>Session</h4>
       <div class="kv"><span class="k">Signed in</span><span class="v">${timeAgo(s.iat)}</span></div>
       <div class="kv"><span class="k">Signs out after</span><span class="v">30 min idle</span></div>
+      `}
       <div class="divider"></div>
       <h4>Demo data</h4>
       <p class="t-sm muted mt-2">Restores the sample listings, lots and rates. Your account is not deleted.</p>
@@ -1074,19 +1087,33 @@ A.testApi = async () => {
   toast(View.healthSnapshot.ok ? 'Backend reachable' : 'Backend not reachable', View.healthSnapshot.ok ? 'ok' : 'err');
 };
 
-A.saveProfile = () => {
+A.saveProfile = async () => {
   const get = n => { const el = $('[data-input="' + n + '"]'); return el ? el.value.trim() : ''; };
   const phone = get('pf_phone'), pin = get('pf_pin'), name = get('pf_name');
   if (!name) return toast('Name cannot be empty', 'warn');
   if (phone && !isPhone(phone)) return toast('Enter a valid 10-digit mobile number', 'warn');
   if (pin && !isPin(pin)) return toast('Enter a valid 6-digit pin code', 'warn');
   try {
-    Auth.updateProfile({ name, phone, locality: get('pf_locality'), pin });
+    // On the server this is a round trip, so it must be awaited before we
+    // claim it saved.
+    await Auth.updateProfile({ name, phone, locality: get('pf_locality'), pin });
     const v = myVendor();
     if (v) { v.name = name; saveDB(); }
     Router.render(); toast('Profile updated');
   } catch (e) { toast(e.message, 'err'); }
 };
+A.signOutEverywhere = async () => {
+  if (!(await confirmDialog({
+    title: 'Sign out everywhere?',
+    body: 'Every session on every device ends, including this one. You will need a new code to sign back in.',
+    confirmLabel: 'Sign out everywhere', danger: true,
+  }))) return;
+  await Auth.signOut(true);
+  if (typeof A.signOut === 'function') { /* shared cleanup lives in app.js */ }
+  Router.go('#/login');
+  toast('Signed out on every device');
+};
+
 A.changePassword = async () => {
   const cur = $('[data-input="cp_cur"]'), next = $('[data-input="cp_new"]');
   if (!cur || !next) return;
